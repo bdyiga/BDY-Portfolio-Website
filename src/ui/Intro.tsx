@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react'
 import { motion } from 'motion/react'
 import { education, featuredProjectIds, profile, projects } from '../data/portfolio'
 import { useStore } from '../state/store'
-import { ArrowRight, DownloadIcon, LinkedinIcon, ListIcon, MailIcon } from './icons'
+import { seeking } from '../lib/role'
+import { ArrowRight, DownloadIcon, ListIcon, StadiumIcon } from './icons'
 
 const EASE = [0.22, 1, 0.36, 1] as const
 
@@ -33,21 +34,6 @@ export function Intro() {
   const [first, ...rest] = profile.name.split(' ')
   const last = rest.pop() ?? ''
   const middle = rest.join(' ')
-
-  // on desktop these sit under the two main buttons; on phones, under the project cards
-  const links = (
-    <>
-      <a className="btn btn-ghost flex-1 justify-center !px-3 lg:flex-none" href={profile.resumeUrl} download>
-        <DownloadIcon size={15} /> Resume
-      </a>
-      <a className="btn btn-ghost flex-1 justify-center !px-3 lg:flex-none" href={`mailto:${profile.email}`}>
-        <MailIcon size={15} /> Email
-      </a>
-      <a className="btn btn-ghost flex-1 justify-center !px-3 lg:flex-none" href={profile.linkedin} target="_blank" rel="noreferrer">
-        <LinkedinIcon size={15} /> LinkedIn
-      </a>
-    </>
-  )
 
   return (
     <motion.section
@@ -89,27 +75,30 @@ export function Intro() {
               {education.school}
             </p>
             <p className="mt-1 text-sm text-silver md:text-base">
-              {profile.availability} <span className="text-silver-dim">GPA {education.gpa}.</span>
+              {seeking} <span className="text-silver-dim">GPA {education.gpa}.</span>
             </p>
 
+            {/* one clear first step, one for the curious, and the resume; email and LinkedIn wait in the one-page view */}
             <div className="mt-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap md:mt-5">
               <button
                 ref={enterBtn}
-                onClick={enter}
-                disabled={leaving}
+                onClick={() => setQuickView(true)}
                 className="btn btn-lime group justify-center !whitespace-normal !px-4 !py-3.5 text-[0.95rem] font-bold leading-tight sm:!px-6"
               >
-                Take the guided tour
+                See my work
                 <ArrowRight className="shrink-0 transition-transform group-hover:translate-x-1" />
               </button>
               <button
-                className="btn btn-cream justify-center !whitespace-normal !px-4 !py-3.5 text-left text-[0.95rem] font-bold leading-tight sm:!px-6"
-                onClick={() => setQuickView(true)}
+                onClick={enter}
+                disabled={leaving}
+                className="btn btn-ghost justify-center !whitespace-normal !px-4 !py-3.5 text-[0.95rem] font-semibold leading-tight sm:!px-5"
               >
-                <ListIcon size={16} className="hidden shrink-0 sm:block" /> See everything on one page
+                <StadiumIcon size={16} className="hidden shrink-0 sm:block" /> Take the guided tour
               </button>
+              <a className="btn btn-ghost col-span-2 justify-center !px-4 !py-3.5 sm:col-span-1" href={profile.resumeUrl} download>
+                <DownloadIcon size={15} /> Resume
+              </a>
             </div>
-            <div className="mt-2 hidden gap-2 lg:flex">{links}</div>
           </motion.div>
 
           {/* featured projects: one click to the result */}
@@ -145,7 +134,6 @@ export function Intro() {
                 )
               })}
             </ol>
-            <div className="mt-2 flex gap-2 lg:hidden">{links}</div>
           </motion.nav>
         </div>
       </div>

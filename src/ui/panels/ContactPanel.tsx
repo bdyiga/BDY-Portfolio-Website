@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion } from 'motion/react'
 import { profile } from '../../data/portfolio'
+import { seeking } from '../../lib/role'
 import { useStore } from '../../state/store'
 import { BallIcon, CopyIcon, DownloadIcon, GithubIcon, LinkedinIcon, MailIcon } from '../icons'
 import { Panel, Reveal } from '../Panel'
@@ -32,7 +33,7 @@ export function ContactPanel() {
         <h3 className="display text-[2.1rem] leading-[0.95] md:text-[2.5rem]">
           Let's build something <span className="text-cream">great</span> together.
         </h3>
-        <p className="mt-4 text-silver">{profile.availability}</p>
+        <p className="mt-4 text-silver">{seeking}</p>
       </Reveal>
 
       <ul className="mt-6 space-y-2">

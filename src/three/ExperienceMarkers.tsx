@@ -13,6 +13,8 @@ const TH = 6.4
 function Totem({ exp, index }: { exp: Experience; index: number }) {
   const [x, , z] = experienceMarkerPosition(index, experiences.length)
   const active = useStore((s) => s.section === 'experience' && s.item.experience === index)
+  // while another zone is open, its text steps back so the open one reads
+  const quiet = useStore((s) => s.section !== null && s.section !== 'experience')
   const openSection = useStore((s) => s.openSection)
   const setHovered = useStore((s) => s.setHovered)
   const [hover, setHover] = useState(false)
@@ -69,7 +71,7 @@ function Totem({ exp, index }: { exp: Experience; index: number }) {
         {/* screen faces the field (-X) */}
         <mesh position={[-0.31, 0.5 + TH / 2, 0]} rotation-y={-Math.PI / 2}>
           <planeGeometry args={[TW - 0.2, TH - 0.2]} />
-          <meshBasicMaterial map={tex} toneMapped={false} />
+          <meshBasicMaterial map={tex} color={quiet ? '#4a4a4a' : '#ffffff'} toneMapped={false} />
         </mesh>
         <mesh position-y={0.5 + TH + 0.08}>
           <boxGeometry args={[0.62, 0.16, TW]} />

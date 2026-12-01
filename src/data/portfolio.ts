@@ -21,6 +21,19 @@ export const profile = {
   github: 'https://github.com/bdyiga',
   availability:
     'Graduating May 2027. Open to full-time roles in Software Engineering, AI/ML, Product Management, Sales Engineering, Solutions Engineering, and Technology Consulting.',
+  graduation: 'Graduating May 2027.',
+  /**
+   * The roles in `availability`, keyed for a link: `?role=pm` leads the title card and
+   * the one-page view with that role alone. Without one, the first leads.
+   */
+  openTo: {
+    swe: 'Software Engineering',
+    ai: 'AI/ML',
+    pm: 'Product Management',
+    sales: 'Sales Engineering',
+    solutions: 'Solutions Engineering',
+    consulting: 'Technology Consulting',
+  },
   rugbyIntro:
     'On the field, every play requires strategy, teamwork, and execution. I bring that same mindset to engineering intelligent solutions.',
   bio: [

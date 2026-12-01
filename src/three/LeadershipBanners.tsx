@@ -13,6 +13,8 @@ const BH = 4.6
 function Banner({ data, index }: { data: Leadership; index: number }) {
   const [x, y, z] = bannerPosition(index, leadership.length)
   const active = useStore((s) => s.section === 'leadership' && s.item.leadership === index)
+  // while another zone is open, the banners step back so the open one reads
+  const quiet = useStore((s) => s.section !== null && s.section !== 'leadership')
   const openSection = useStore((s) => s.openSection)
   const setHovered = useStore((s) => s.setHovered)
   const [hover, setHover] = useState(false)
@@ -60,7 +62,7 @@ function Banner({ data, index }: { data: Leadership; index: number }) {
           }}
         >
           <planeGeometry args={[BW, BH]} />
-          <meshStandardMaterial map={tex} emissiveMap={tex} emissive="#ffffff" emissiveIntensity={active ? 0.9 : hover ? 0.7 : 0.45} roughness={0.8} side={2} />
+          <meshStandardMaterial map={tex} emissiveMap={tex} emissive="#ffffff" emissiveIntensity={active ? 0.9 : hover ? 0.7 : quiet ? 0.12 : 0.45} roughness={0.8} side={2} />
         </mesh>
       </group>
     </group>

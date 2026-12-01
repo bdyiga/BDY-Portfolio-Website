@@ -54,7 +54,7 @@ export const SECTIONS: SectionMeta[] = [
     key: '1',
     title: 'About Me',
     zone: 'Center Field',
-    blurb: 'Who I am and how I play the game',
+    blurb: 'Who I am, my degree and what I am looking for',
     hotspot: [0, 4.2, 0],
     camera: { position: [5.5, 2.6, 7.5], target: [0, 1.2, 0] },
     // #13 head to toe from a low angle, the far floodlights over his shoulder
@@ -68,7 +68,7 @@ export const SECTIONS: SectionMeta[] = [
     key: '2',
     title: 'Projects',
     zone: 'Left Try Zone',
-    blurb: `The playbook: ${projects.length} plays I have run`,
+    blurb: `${projects.length} projects, from AI tools to full-stack apps`,
     hotspot: [-44, 10.8, 0],
     camera: { position: [0, 10, 0], target: [-40, 5, 0] },
     // #13 in the foreground, the arc of cards running away behind him
@@ -82,7 +82,7 @@ export const SECTIONS: SectionMeta[] = [
     key: '3',
     title: 'Experience',
     zone: 'Right Try Zone',
-    blurb: 'Match progression, 2023 to now',
+    blurb: 'Every role, 2023 to now',
     hotspot: [44, 4.5, 16.5],
     // from up the field: the four totems read left to right, 2023 to now, clear of the panel
     camera: { position: [0, 18, 16], target: [44, 3, 0] },
@@ -97,7 +97,7 @@ export const SECTIONS: SectionMeta[] = [
     key: '4',
     title: 'Leadership',
     zone: 'North Stand',
-    blurb: 'The team sheet: no one scores alone',
+    blurb: 'NSBE, teaching at Luddy, consulting programs',
     hotspot: [0, 13, -42],
     // low from midfield: every banner across the frame, #13 big on the grass in front of them
     camera: { position: [0, 3.2, 2], target: [0, 7, -42] },
@@ -112,7 +112,7 @@ export const SECTIONS: SectionMeta[] = [
     key: '5',
     title: 'Technical Skills',
     zone: 'Training Ground',
-    blurb: 'Drills I run every week',
+    blurb: 'Languages, AI, cloud, frameworks, enterprise systems',
     hotspot: [0, 6, 41],
     camera: { position: [0, 11, 8], target: [0, 2, 42] },
     // down the row of tackle bags, the south stand behind them

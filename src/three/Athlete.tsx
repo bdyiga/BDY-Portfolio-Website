@@ -78,7 +78,7 @@ function drawPrint(ctx: CanvasRenderingContext2D, W: number, H: number) {
   setFont(ctx, 900, H * 0.56, HEAD, false)
   outlined('13', half / 2, H * 0.58, 12)
   setFont(ctx, 900, H * 0.5, HEAD, false)
-  outlined('IU', half + half / 2, H * 0.5, 14)
+  outlined('IU', half + half / 2, H * 0.5, 5)
 }
 
 /**
@@ -96,6 +96,8 @@ function dressBody(base: MeshStandardMaterial, print: Texture, shell?: Garment) 
     m.defines = { ...m.defines, SHELL: '', [`SHELL_${shell.toUpperCase()}`]: '' }
     // fabric and leather: no muscle detail from the body's normal map
     m.normalMap = null
+    // seen from below, the inside of a hem or a sleeve
+    m.side = DoubleSide
     // where the garment and the skin nearly touch, the garment wins
     m.polygonOffset = true
     m.polygonOffsetFactor = -2
@@ -155,6 +157,9 @@ jersey = 1.0; boot = 0.0; sock = 0.0; hoop = 0.0; shorts = 0.0; shortsHem = 0.0;
 #endif
 #ifdef SHELL_SHORTS
 jersey = 0.0; boot = 0.0; sock = 0.0; hoop = 0.0; shorts = 1.0;
+// hemmed in crimson, a narrow stripe down the outside of each leg
+shortsHem = 1.0 - above(kp.y, 0.735);
+stripe = step(0.04, ax) * step(0.55, sign(kp.x) * kn.x) * (1.0 - above(abs(kp.z + 0.035), 0.013));
 #endif
 #ifdef SHELL_BOOTS
 jersey = 0.0; sock = 0.0; hoop = 0.0; shorts = 0.0; shortsHem = 0.0; stripe = 0.0; boot = 1.0;
@@ -184,13 +189,17 @@ kitCol = mix(kitCol, uBoot, boot);
 // name and number on the back, crest on the chest (projected straight on, like a transfer)
 vec2 backUv = vec2(0.25 - kp.x / 0.34 * 0.5, (kp.y - 1.06) / 0.34);
 float onBack = jersey * step(kp.z, 0.0) * step(kn.z, -0.3) * step(abs(backUv.x - 0.25), 0.25) * step(0.0, backUv.y) * step(backUv.y, 1.0);
-vec2 chestUv = vec2(0.75 + (kp.x - 0.085) / 0.1 * 0.5, (kp.y - 1.31) / 0.1);
+// the crest sits over his left chest, clear of the placket, big enough to read
+vec2 chestUv = vec2(0.75 + (kp.x - 0.098) / 0.13 * 0.5, (kp.y - 1.255) / 0.13);
 float onChest = jersey * step(0.0, kp.z) * step(0.3, kn.z) * step(abs(chestUv.x - 0.75), 0.25) * step(0.0, chestUv.y) * step(chestUv.y, 1.0);
 vec4 ink = texture2D(uPrint, onBack > 0.5 ? backUv : chestUv) * max(onBack, onChest);
 kitCol = mix(kitCol, ink.rgb, ink.a);
 
 vec3 skin = diffuseColor.rgb * uSkin;
 diffuseColor.rgb = mix(skin, kitCol * shade, kit);
+#ifdef SHELL
+if (!gl_FrontFacing) diffuseColor.rgb *= 0.42;
+#endif
 diffuseColor.rgb = mix(diffuseColor.rgb, uHair * shade, hair * (1.0 - kit));
 float cloth = max(kit, hair);`,
       )
@@ -205,7 +214,7 @@ float cloth = max(kit, hair);`,
 }
 
 /* ------------------------------------------------------------------ */
-/* The shirt: a loose jersey shell and a polo collar                   */
+/* The kit: shirt, shorts and boots as garments, and a polo collar     */
 /* ------------------------------------------------------------------ */
 
 const smooth01 = (a: number, b: number, x: number) => {
@@ -213,206 +222,287 @@ const smooth01 = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
-/**
- * Each garment: which bind-pose points it covers (a T-pose in metres, facing +Z),
- * how far it stands off the skin, and how much the body's shape is smoothed out
- * of it (fabric skims over muscle; a boot hides the toes).
- */
-const GARMENTS: Record<Garment, { covers: (x: number, y: number, z: number) => boolean; off: (x: number, y: number) => number; smooth: number }> = {
-  // torso and short sleeves, open at the neck, hanging untucked over the hips
-  shirt: {
-    covers: (x, y, z) => {
-      const ax = Math.abs(x)
-      if (y < 0.955 || ax > 0.372) return false
-      if (Math.hypot(x, z + 0.02) < 0.092 && y > 1.47) return false
-      return y <= (ax > 0.1 ? 1.62 : 1.53)
-    },
-    off: (x, y) => 0.012 + 0.02 * smooth01(1.06, 0.955, y) + 0.008 * smooth01(0.26, 0.37, Math.abs(x)),
-    smooth: 10,
+/** A point on a garment's open edge, with the skinning it rides on. */
+type EdgePoint = { p: Vector3; si: number[]; sw: number[] }
+
+type GarmentSpec = {
+  name: string
+  /** Bind-pose points (metres, T-pose, facing +Z) the garment covers. */
+  covers: (x: number, y: number, z: number) => boolean
+  /** How far the cloth stands off the skin there. */
+  offset: (x: number, y: number) => number
+  /** Moves a point on an open edge onto a clean hem line. */
+  hem: (p: Vector3) => void
+  /** Smoothing passes: fabric skims over muscle; a boot hides the toes. */
+  smooth: number
+  /** Keep it off the skin while smoothing (cloth); a boot may pull in over the toes instead. */
+  clamp: boolean
+}
+
+/** The shirt: torso and short sleeves, down over the hips, open at the neck. */
+const SHIRT: GarmentSpec = {
+  name: 'Kit-shirt',
+  covers: (x, y, z) => {
+    const ax = Math.abs(x)
+    if (y < 0.955 || ax > 0.372) return false
+    if (Math.hypot(x, z + 0.02) < 0.092 && y > 1.47) return false
+    return y <= (ax > 0.1 ? 1.62 : 1.53)
   },
-  // from the waist to mid-thigh, cut loose at the legs
-  shorts: {
-    covers: (x, y) => y >= 0.69 && y <= 1.0 && Math.abs(x) < 0.3,
-    // a touch fuller between the legs, where the body would otherwise show through
-    off: (x, y) => 0.016 + 0.02 * smooth01(0.85, 0.69, y) + 0.02 * smooth01(0.08, 0.0, Math.abs(x)) * smooth01(0.95, 0.82, y),
-    smooth: 16,
+  // close at the chest, a little looser in the sleeves, hanging off the hips at the hem
+  offset: (x, y) => 0.01 + 0.02 * smooth01(1.1, 0.955, y) + 0.008 * smooth01(0.26, 0.37, Math.abs(x)),
+  hem: (p) => {
+    if (p.y < 1.1) p.y = 0.945
+    else if (Math.abs(p.x) > 0.3 && p.y > 1.2) p.x = Math.sign(p.x) * 0.376
   },
-  // over the foot and ankle; the toes disappear into the toe box
-  boots: {
-    covers: (_x, y) => y <= 0.16,
-    off: (_x, y) => 0.008 + 0.006 * smooth01(0.06, 0.0, y),
-    smooth: 16,
+  smooth: 6,
+  clamp: true,
+}
+
+/** Rugby shorts: hips to mid-thigh, cut loose in the leg, the waistband tucked under the shirt. */
+const SHORTS: GarmentSpec = {
+  name: 'Kit-shorts',
+  covers: (x, y) => y >= 0.69 && y <= 0.985 && Math.abs(x) < 0.3,
+  // a touch fuller between the legs, where the body would otherwise show through
+  offset: (x, y) => 0.011 + 0.024 * smooth01(0.85, 0.69, y) + 0.02 * smooth01(0.08, 0.0, Math.abs(x)) * smooth01(0.95, 0.82, y),
+  hem: (p) => {
+    if (p.y < 0.82) p.y = 0.685
+    else if (p.y > 0.9) p.y = 0.985
   },
+  smooth: 8,
+  clamp: true,
+}
+
+/** Boots over the foot and ankle: the toes disappear into the toe box. */
+const BOOTS: GarmentSpec = {
+  name: 'Kit-boots',
+  covers: (_x, y) => y <= 0.16,
+  offset: (_x, y) => 0.008 + 0.006 * smooth01(0.06, 0.0, y),
+  hem: () => {},
+  smooth: 16,
+  clamp: false,
 }
 
 /**
- * A garment as its own surface, so he wears kit instead of body paint: the
- * body's triangles under it, smoothed (seams welded so it stays closed) and
- * pushed out along the smoothed normals. Same skeleton and weights, so it moves
- * with him.
+ * A garment as its own surface, so he wears clothes instead of body paint: the
+ * body's triangles under it, welded across the texture seams, stood off the skin
+ * and smoothed into cloth that bridges the muscle instead of wrapping it. Every
+ * open edge gets a turned-under rim, so it has a thickness and no see-through gap.
+ * Same skeleton and weights, so it moves with him.
  */
-function buildShell(body: SkinnedMesh, material: MeshStandardMaterial, garment: Garment) {
-  const spec = GARMENTS[garment]
+function buildGarment(body: SkinnedMesh, material: MeshStandardMaterial, spec: GarmentSpec) {
   const g = body.geometry
   const pos = g.attributes.position
-  const uv = g.attributes.uv
+  const nor = g.attributes.normal
   const si = g.attributes.skinIndex
   const sw = g.attributes.skinWeight
   const index = g.index!
-  const ok = (i: number) => spec.covers(pos.getX(i), pos.getY(i), pos.getZ(i))
+
+  // weld: the body splits its vertices along UV seams, and the cloth must not tear there
+  const weld = new Map<string, number>()
+  const of = new Int32Array(pos.count)
+  const src: number[] = []
+  for (let i = 0; i < pos.count; i++) {
+    const k = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`
+    let w = weld.get(k)
+    if (w === undefined) {
+      w = src.length
+      weld.set(k, w)
+      src.push(i)
+    }
+    of[i] = w
+  }
+  const covered = src.map((i) => spec.covers(pos.getX(i), pos.getY(i), pos.getZ(i)))
   const tris: number[] = []
   for (let t = 0; t < index.count; t += 3) {
-    const a = index.getX(t)
-    const b = index.getX(t + 1)
-    const c = index.getX(t + 2)
-    if (ok(a) && ok(b) && ok(c)) tris.push(a, b, c)
+    const a = of[index.getX(t)]
+    const b = of[index.getX(t + 1)]
+    const c = of[index.getX(t + 2)]
+    if (covered[a] && covered[b] && covered[c] && a !== b && b !== c && a !== c) tris.push(a, b, c)
   }
-  const keep = new Int32Array(pos.count).fill(-1)
+  const keep = new Int32Array(src.length).fill(-1)
   let n = 0
-  for (const i of tris) if (keep[i] < 0) keep[i] = n++
+  for (const w of tris) if (keep[w] < 0) keep[w] = n++
+  const T = tris.map((w) => keep[w])
+  const from = new Int32Array(n)
+  const base: Vector3[] = []
+  const normal: Vector3[] = []
+  for (let w = 0; w < src.length; w++) {
+    const j = keep[w]
+    if (j < 0) continue
+    from[j] = src[w]
+    base[j] = new Vector3().fromBufferAttribute(pos, src[w])
+    normal[j] = new Vector3()
+  }
+  const v = new Vector3()
+  for (let i = 0; i < pos.count; i++) {
+    const j = keep[of[i]]
+    if (j >= 0) normal[j].add(v.fromBufferAttribute(nor, i))
+  }
+  for (const nv of normal) nv.normalize()
 
-  // weld UV seams: vertices at the same spot share one position while smoothing
-  const weld = new Int32Array(n)
-  const spot = new Map<string, number>()
-  const src = new Int32Array(n)
-  for (let i = 0; i < pos.count; i++) if (keep[i] >= 0) src[keep[i]] = i
-  let w = 0
-  for (let j = 0; j < n; j++) {
-    const i = src[j]
-    const key = `${Math.round(pos.getX(i) * 1e4)},${Math.round(pos.getY(i) * 1e4)},${Math.round(pos.getZ(i) * 1e4)}`
-    let id = spot.get(key)
-    if (id === undefined) spot.set(key, (id = w++))
-    weld[j] = id
-  }
-  const nbrs: Set<number>[] = Array.from({ length: w }, () => new Set())
-  for (let t = 0; t < tris.length; t += 3) {
-    const a = weld[keep[tris[t]]]
-    const b = weld[keep[tris[t + 1]]]
-    const c = weld[keep[tris[t + 2]]]
-    nbrs[a].add(b).add(c)
-    nbrs[b].add(a).add(c)
-    nbrs[c].add(a).add(b)
-  }
-  let cur = new Float32Array(w * 3)
-  for (let j = 0; j < n; j++) cur.set([pos.getX(src[j]), pos.getY(src[j]), pos.getZ(src[j])], weld[j] * 3)
-  // Taubin smoothing: each relaxing step is followed by a slightly larger inflating one, so the
-  // surface loses its muscle detail without shrinking back inside the body
-  for (let it = 0; it < spec.smooth * 2; it++) {
-    const k = it % 2 === 0 ? 0.5 : -0.53
-    const next = new Float32Array(cur)
-    for (let v = 0; v < w; v++) {
-      const ns = nbrs[v]
-      if (!ns.size) continue
-      let x = 0
-      let y = 0
-      let z = 0
-      for (const u of ns) {
-        x += cur[u * 3]
-        y += cur[u * 3 + 1]
-        z += cur[u * 3 + 2]
+  // neighbours, and the open edges (used by one triangle only)
+  const nb: number[][] = Array.from({ length: n }, () => [])
+  const uses = new Map<number, number>()
+  const ek = (a: number, b: number) => (a < b ? a * n + b : b * n + a)
+  for (let t = 0; t < T.length; t += 3)
+    for (let e = 0; e < 3; e++) {
+      const a = T[t + e]
+      const b = T[t + ((e + 1) % 3)]
+      if (!nb[a].includes(b)) nb[a].push(b)
+      if (!nb[b].includes(a)) nb[b].push(a)
+      uses.set(ek(a, b), (uses.get(ek(a, b)) ?? 0) + 1)
+    }
+  const open = new Uint8Array(n)
+  const edges: [number, number][] = []
+  for (let t = 0; t < T.length; t += 3)
+    for (let e = 0; e < 3; e++) {
+      const a = T[t + e]
+      const b = T[t + ((e + 1) % 3)]
+      if (uses.get(ek(a, b)) === 1) {
+        open[a] = open[b] = 1
+        edges.push([a, b])
       }
-      next[v * 3] = cur[v * 3] + (x / ns.size - cur[v * 3]) * k
-      next[v * 3 + 1] = cur[v * 3 + 1] + (y / ns.size - cur[v * 3 + 1]) * k
-      next[v * 3 + 2] = cur[v * 3 + 2] + (z / ns.size - cur[v * 3 + 2]) * k
     }
-    cur = next
-  }
-  // normals of the smoothed surface, shared across the welded seams
-  const wn = new Float32Array(w * 3)
-  const _a = new Vector3()
-  const _b = new Vector3()
-  const _c = new Vector3()
-  for (let t = 0; t < tris.length; t += 3) {
-    const ia = weld[keep[tris[t]]]
-    const ib = weld[keep[tris[t + 1]]]
-    const ic = weld[keep[tris[t + 2]]]
-    _a.fromArray(cur, ia * 3)
-    _b.fromArray(cur, ib * 3).sub(_a)
-    _c.fromArray(cur, ic * 3).sub(_a)
-    _b.cross(_c)
-    for (const v of [ia, ib, ic]) {
-      wn[v * 3] += _b.x
-      wn[v * 3 + 1] += _b.y
-      wn[v * 3 + 2] += _b.z
+
+  // stand off the skin, then smooth (Taubin, so it doesn't shrink), never back into the body
+  const off = base.map((b) => spec.offset(b.x, b.y))
+  const P = base.map((b, j) => b.clone().addScaledVector(normal[j], off[j]))
+  const next = P.map((p) => p.clone())
+  const avg = new Vector3()
+  for (let it = 0; it < spec.smooth; it++)
+    for (const f of [0.6, -0.62]) {
+      for (let j = 0; j < n; j++) {
+        // an edge smooths only along itself, so the hem keeps its line
+        const ring = open[j] ? nb[j].filter((k) => open[k]) : nb[j]
+        next[j].copy(P[j])
+        if (!ring.length) continue
+        avg.set(0, 0, 0)
+        for (const k of ring) avg.add(P[k])
+        next[j].lerp(avg.divideScalar(ring.length), f)
+      }
+      for (let j = 0; j < n; j++) {
+        const d = v.subVectors(next[j], base[j]).dot(normal[j])
+        if (spec.clamp && d < off[j] * 0.8) next[j].addScaledVector(normal[j], off[j] * 0.8 - d)
+        P[j].copy(next[j])
+      }
     }
+  for (let j = 0; j < n; j++) if (open[j]) spec.hem(P[j])
+
+  // shading normals from the smoothed cloth itself
+  const shape = new BufferGeometry()
+  shape.setAttribute('position', new BufferAttribute(new Float32Array(P.flatMap((p) => [p.x, p.y, p.z])), 3))
+  shape.setIndex(T)
+  shape.computeVertexNormals()
+  const sn = shape.attributes.normal
+
+  // the rim: each open-edge point turned under toward the skin
+  const rimOf = new Int32Array(n).fill(-1)
+  let m = n
+  for (let j = 0; j < n; j++) if (open[j]) rimOf[j] = m++
+  const PA = new Float32Array(m * 3)
+  const NA = new Float32Array(m * 3)
+  const SI = new Uint16Array(m * 4)
+  const SW = new Float32Array(m * 4)
+  const put = (at: number, p: Vector3, j: number) => {
+    PA.set([p.x, p.y, p.z], at * 3)
+    NA.set([sn.getX(j), sn.getY(j), sn.getZ(j)], at * 3)
+    const s = from[j]
+    SI.set([si.getX(s), si.getY(s), si.getZ(s), si.getW(s)], at * 4)
+    SW.set([sw.getX(s), sw.getY(s), sw.getZ(s), sw.getW(s)], at * 4)
   }
-  const P = new Float32Array(n * 3)
-  const N = new Float32Array(n * 3)
-  const U = new Float32Array(n * 2)
-  const SI = new Uint16Array(n * 4)
-  const SW = new Float32Array(n * 4)
-  const nv = new Vector3()
   for (let j = 0; j < n; j++) {
-    const i = src[j]
-    const v = weld[j]
-    nv.fromArray(wn, v * 3).normalize()
-    // the offset is judged from where the point sat on the body, so the hem and cuffs stay where they were drawn
-    const off = spec.off(pos.getX(i), pos.getY(i))
-    P.set([cur[v * 3] + nv.x * off, cur[v * 3 + 1] + nv.y * off, cur[v * 3 + 2] + nv.z * off], j * 3)
-    N.set([nv.x, nv.y, nv.z], j * 3)
-    if (uv) U.set([uv.getX(i), uv.getY(i)], j * 2)
-    SI.set([si.getX(i), si.getY(i), si.getZ(i), si.getW(i)], j * 4)
-    SW.set([sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i)], j * 4)
+    put(j, P[j], j)
+    if (rimOf[j] >= 0) put(rimOf[j], v.copy(P[j]).addScaledVector(normal[j], -off[j] * 0.85), j)
   }
+  const I = [...T]
+  for (const [a, b] of edges) I.push(a, b, rimOf[b], a, rimOf[b], rimOf[a])
+
   const geo = new BufferGeometry()
-  geo.setAttribute('position', new BufferAttribute(P, 3))
-  geo.setAttribute('normal', new BufferAttribute(N, 3))
-  geo.setAttribute('uv', new BufferAttribute(U, 2))
+  geo.setAttribute('position', new BufferAttribute(PA, 3))
+  geo.setAttribute('normal', new BufferAttribute(NA, 3))
   geo.setAttribute('skinIndex', new BufferAttribute(SI, 4))
   geo.setAttribute('skinWeight', new BufferAttribute(SW, 4))
-  geo.setIndex(tris.map((i) => keep[i]))
+  geo.setIndex(I)
   const mesh = new SkinnedMesh(geo, material)
-  mesh.name = `Kit-${garment}`
+  mesh.name = spec.name
   mesh.bind(body.skeleton, body.bindMatrix)
   mesh.castShadow = true
   mesh.frustumCulled = false
-  return mesh
+
+  const edge: EdgePoint[] = []
+  for (let j = 0; j < n; j++) {
+    if (!open[j]) continue
+    const s = from[j]
+    edge.push({ p: P[j].clone(), si: [si.getX(s), si.getY(s), si.getZ(s), si.getW(s)], sw: [sw.getX(s), sw.getY(s), sw.getZ(s), sw.getW(s)] })
+  }
+  return { mesh, edge }
 }
 
 /**
- * A polo collar in cream: a band standing up from the neckline and folded
- * down over it, open at the front where the placket starts, with the points
- * of the collar resting on the chest. Rides on the neck and the upper chest.
+ * A polo collar in cream, cut to the shirt's own neckline: a band standing up from
+ * it and folded down over it, open at the front where the placket starts, the
+ * points resting on the chest. Each part rides on the skinning of the neckline under it.
  */
-function buildCollar(body: SkinnedMesh) {
-  const bones = body.skeleton.bones
-  const neck = bones.findIndex((b) => b.name === 'neck_01')
-  const chest = bones.findIndex((b) => b.name === 'spine_03')
-  const SEG = 48
-  const gap = 0.3 // half the opening at the front, radians
-  // rows from the neckline up the stand, then out and down the fold
+function buildCollar(body: SkinnedMesh, shirtEdge: EdgePoint[]) {
+  const neck = shirtEdge.filter((e) => e.p.y > 1.4 && Math.abs(e.p.x) < 0.2)
+  const cx = neck.reduce((s, e) => s + e.p.x, 0) / neck.length
+  const cz = neck.reduce((s, e) => s + e.p.z, 0) / neck.length
+  const ring = neck
+    .map((e) => ({ ...e, th: Math.atan2(e.p.x - cx, e.p.z - cz), r: Math.hypot(e.p.x - cx, e.p.z - cz) }))
+    .sort((a, b) => a.th - b.th)
+  /** The neckline at angle th (0 = the front): radius and height, and the nearest point's skinning. */
+  const at = (th: number) => {
+    let i = ring.findIndex((e) => e.th > th)
+    if (i < 0) i = 0
+    const b = ring[i]
+    const a = ring[(i - 1 + ring.length) % ring.length]
+    let span = b.th - a.th
+    let d = th - a.th
+    if (span <= 0) span += Math.PI * 2
+    if (d < 0) d += Math.PI * 2
+    const k = MathUtils.clamp(d / span, 0, 1)
+    return { r: a.r + (b.r - a.r) * k, y: a.p.y + (b.p.y - a.p.y) * k, skin: k < 0.5 ? a : b }
+  }
+  const SEG = 56
+  const gap = 0.28 // half the opening at the front, radians
+  // rows from the neckline up the stand, then out and down over it
   const rows = [
-    { r: 0.089, dy: 0, out: 0 },
-    { r: 0.091, dy: 0.022, out: 0 },
-    { r: 0.101, dy: 0.014, out: 1 },
-    { r: 0.11, dy: 0.004, out: 1 },
+    { dr: -0.002, dy: 0 },
+    { dr: -0.008, dy: 0.026 },
+    { dr: 0.004, dy: 0.02 },
+    { dr: 0.018, dy: 0.004 },
+    { dr: 0.026, dy: -0.01 },
   ]
   const P: number[] = []
+  const SI: number[] = []
+  const SW: number[] = []
   const I: number[] = []
-  for (let k = 0; k <= SEG; k++) {
-    const th = gap + ((Math.PI * 2 - gap * 2) * k) / SEG
-    const front = Math.cos(th)
-    // the neckline dips at the front; the collar points drop onto the chest
-    const base = 1.505 - 0.024 * front
-    const tip = smooth01(gap + 0.55, gap, Math.min(th, Math.PI * 2 - th))
-    for (const row of rows) {
-      const r = row.r + row.out * tip * 0.012
-      const y = base + row.dy - row.out * tip * 0.018
-      P.push(Math.sin(th) * r, y, Math.cos(th) * r - 0.02)
-    }
+  for (let s = 0; s <= SEG; s++) {
+    const th = gap + ((Math.PI * 2 - gap * 2) * s) / SEG
+    const signed = th > Math.PI ? th - Math.PI * 2 : th
+    const nl = at(signed)
+    // the collar points lengthen and drop onto the chest at the front
+    const tip = smooth01(gap + 0.6, gap, Math.min(th, Math.PI * 2 - th))
+    rows.forEach((row, j) => {
+      const fold = j >= 2 ? (j - 1) / (rows.length - 2) : 0
+      const r = nl.r + row.dr + fold * tip * 0.014
+      const y = nl.y + row.dy - fold * tip * 0.022
+      P.push(cx + Math.sin(signed) * r, y, cz + Math.cos(signed) * r)
+      SI.push(...nl.skin.si)
+      SW.push(...nl.skin.sw)
+    })
   }
   const R = rows.length
-  for (let k = 0; k < SEG; k++)
+  for (let s = 0; s < SEG; s++)
     for (let j = 0; j < R - 1; j++) {
-      const a = k * R + j
-      const b = (k + 1) * R + j
+      const a = s * R + j
+      const b = (s + 1) * R + j
       I.push(a, b, a + 1, b, b + 1, a + 1)
     }
-  const n = P.length / 3
   const geo = new BufferGeometry()
   geo.setAttribute('position', new BufferAttribute(new Float32Array(P), 3))
-  geo.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(Array.from({ length: n }, () => [neck, chest, 0, 0]).flat()), 4))
-  geo.setAttribute('skinWeight', new BufferAttribute(new Float32Array(Array.from({ length: n }, () => [0.6, 0.4, 0, 0]).flat()), 4))
+  geo.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(SI), 4))
+  geo.setAttribute('skinWeight', new BufferAttribute(new Float32Array(SW), 4))
   geo.setIndex(I)
   geo.computeVertexNormals()
   const mesh = new SkinnedMesh(geo, new MeshStandardMaterial({ color: IU.cream, roughness: 0.85, side: DoubleSide }))
@@ -540,6 +630,23 @@ function buildRig(scene: Object3D) {
       palm: localAxis(hand, new Vector3(0, -1, 0)),
       finger: localAxis(hand, new Vector3(sign, 0, 0)),
       fingers: FINGERS.flatMap((f) => [1, 2, 3].map((i) => bone(`${f}_0${i}_${s}`))).map((b) => ({ b, axis: localAxis(b, Z) })),
+      /**
+       * Every finger joint and the thumb, with its rest (T-pose, straight) orientation, which opens
+       * the hand, and a relaxed one: a soft curl, more toward the little finger, the thumb near flat.
+       */
+      digits: [...FINGERS, 'thumb'].flatMap((f, fi) =>
+        [1, 2, 3].map((i) => {
+          const b = bone(`${f}_0${i}_${s}`)
+          if (!b.userData.rest) b.userData.rest = b.quaternion.clone()
+          const rest = b.userData.rest as Quaternion
+          const curl = f === 'thumb' ? 0.12 : [0.34, 0.5, 0.3][i - 1] + 0.07 * fi
+          const relaxed = rest.clone().multiply(new Quaternion().setFromAxisAngle(localAxis(b, Z), -sign * curl))
+          return { b, rest, relaxed }
+        }),
+      ),
+      /** The thumb's joints, base to tip, and the point at its end: aimed, not curled, so it can oppose the fingers. */
+      thumb: [1, 2, 3].map((i) => bone(`thumb_0${i}_${s}`)),
+      thumbTip: bone(`thumb_04_leaf_${s}`),
     }
   }
 
@@ -625,12 +732,13 @@ export default function Athlete() {
         m.material = dressBody(m.userData.base as MeshStandardMaterial, print)
       } else if (mat.name === 'MI_Hair_1') mat.color.set('#3a2a20')
     })
-    // the shirt and its collar, built once (the memo can run twice in development)
+    // the kit and its collar, built once (the memo can run twice in development)
     const dressed = body as SkinnedMesh | null
-    if (dressed && !dressed.parent?.getObjectByName('Kit-shirt')) {
+    if (dressed && !dressed.parent?.getObjectByName(SHIRT.name)) {
       const base = dressed.userData.base as MeshStandardMaterial
-      for (const garment of ['shirt', 'shorts', 'boots'] as const) dressed.parent!.add(buildShell(dressed, dressBody(base, print, garment), garment))
-      dressed.parent!.add(buildCollar(dressed))
+      const shirt = buildGarment(dressed, dressBody(base, print, 'shirt'), SHIRT)
+      for (const [part, spec] of [['shorts', SHORTS], ['boots', BOOTS]] as const) dressed.parent!.add(buildGarment(dressed, dressBody(base, print, part), spec).mesh)
+      dressed.parent!.add(shirt.mesh, buildCollar(dressed, shirt.edge))
     }
     const rig = buildRig(scene)
     const mixer = new AnimationMixer(scene)
@@ -844,7 +952,56 @@ export default function Athlete() {
         aimHand(sd, palmIn, fingerDir, wArm)
         // fingers wrap the ball: more at the middle joint, the little finger a touch more
         sd.fingers.forEach((f, n) => hinge(f.b, f.axis, -sd.sign * (CURL[n % 3] + (n >= 9 ? 0.1 : 0)) * wArm))
+        // the thumb wraps over the top of the ball, opposite the fingers: the base swings it
+        // across, the middle joint lays it along the leather, the tip just rests
+        const thumbAt = _h[1]
+          .copy(fwd)
+          .multiplyScalar(0.45)
+          .addScaledVector(up, 0.8)
+          .addScaledVector(lat, sd.sign * 0.3)
+          .normalize()
+          .multiplyScalar(rb * 1.04)
+          .add(ballAt)
+        if (isTuck && s.tuck > 0) thumbAt.lerp(_h[2].copy(ballAt).addScaledVector(lat, -side * rb * 1.04).addScaledVector(up, rb * 0.3), s.tuck)
+        for (const [b, share] of [
+          [sd.thumb[0], 0.9],
+          [sd.thumb[1], 0.75],
+        ] as const) {
+          b.getWorldPosition(_A)
+          sd.thumbTip.getWorldPosition(_B)
+          rotateTo(b, _u.subVectors(_B, _A), _w.subVectors(thumbAt, _A), wArm * share)
+        }
       }
+    }
+
+    // the wave: the clip carries the body; on top, the upper arm goes out and a little up, the
+    // forearm stands upright and swings side to side from the elbow, the hand trailing a beat
+    // behind, palm to whoever he is waving at
+    const waveEnv = act === 'wave' ? smoothstep(0, 0.16, at) * (1 - smoothstep(0.84, 1, at)) : 0
+    if (waveEnv > 0.002) {
+      const sd = rig.r
+      const out = _h[0].copy(X).applyQuaternion(charQ).multiplyScalar(sd.sign)
+      const upW = _h[1].copy(Y).applyQuaternion(charQ)
+      const fwdW = _h[2].copy(Z).applyQuaternion(charQ)
+      // two and a half swings that build and settle, never a metronome
+      const amp = smoothstep(0.14, 0.32, at) * (1 - smoothstep(0.68, 0.86, at))
+      const ph = Math.max(0, at - 0.14) * ACTION_DURATION.wave * Math.PI * 2 * 2.1
+      const swing = Math.sin(ph) * 0.42 * amp
+      sd.upper.getWorldPosition(_A)
+      sd.lower.getWorldPosition(_B)
+      sd.hand.getWorldPosition(_C)
+      const la = _A.distanceTo(_B)
+      const lb = _B.distanceTo(_C)
+      // elbow a touch above the shoulder and slightly forward, so the arm reads from the front
+      const elbow = _h[3].copy(_A).addScaledVector(out, la * 0.9).addScaledVector(upW, la * 0.36).addScaledVector(fwdW, la * 0.22)
+      const lean = 0.12 + swing
+      const forearm = _h[4].copy(upW).multiplyScalar(Math.cos(lean)).addScaledVector(out, Math.sin(lean)).addScaledVector(fwdW, 0.12).normalize()
+      const wristAt = _h[5].copy(elbow).addScaledVector(forearm, lb)
+      twoBone(sd.upper, sd.lower, sd.hand, wristAt, elbow, waveEnv)
+      // the hand lags the forearm: fingers up, bent back with the swing, palm out
+      const lag = Math.sin(ph - 1.1) * 0.38 * amp
+      const finger = _E.copy(forearm).applyAxisAngle(fwdW, -sd.sign * lag)
+      aimHand(sd, _T.copy(fwdW).addScaledVector(out, -0.15), finger, waveEnv)
     }
 
     /* ---- where he looks: the ball, the receiver, the camera when he waves ---- */
@@ -888,16 +1045,14 @@ export default function Athlete() {
       }
     }
 
-    // an open hand for the wave (the clips hold loose fists)
-    const open = act === 'wave' ? smoothstep(0, 0.15, at) * (1 - smoothstep(0.85, 1, at)) : 0
-    if (open > 0) for (const f of rig.r.fingers) hinge(f.b, f.axis, rig.r.sign * 0.7 * open)
-    // the clips hold tight fists; with nothing in his hands they relax into a loose curl
+    // the clips hold tight fists; with nothing in his hands they hang loose in a soft curl,
+    // and for the wave the hand opens all the way, thumb included
+    const open = act === 'wave' ? smoothstep(0.04, 0.2, at) * (1 - smoothstep(0.8, 0.96, at)) : 0
     const relax = 1 - Math.max(s.carry, act === 'pickup' ? 1 : 0)
-    if (relax > 0.01)
-      for (const sd of [rig.l, rig.r]) {
-        const o = relax * (sd === rig.r ? 1 - open : 1)
-        sd.fingers.forEach((f, n) => hinge(f.b, f.axis, sd.sign * (n % 3 === 0 ? 0.45 : 0.35) * o))
-      }
+    for (const sd of [rig.l, rig.r]) {
+      if (relax > 0.01) for (const f of sd.digits) f.b.quaternion.slerp(f.relaxed, relax)
+      if (sd === rig.r && open > 0) for (const f of sd.digits) f.b.quaternion.slerp(f.rest, 0.9 * open)
+    }
 
     if (shadow.current) shadow.current.position.set(player.pos.x, 0.025, player.pos.z)
     s.prev.copy(player.pos)
@@ -909,7 +1064,8 @@ export default function Athlete() {
     e.stopPropagation()
     const st = useStore.getState()
     if (st.phase !== 'world' || player.mode !== 'idle') return
-    playAction('wave', { instant: st.reducedMotion })
+    // turn to face whoever clicked before waving at them
+    playAction('wave', { instant: st.reducedMotion, face: e.camera.position })
     st.showToast({ title: '#13 says hi', body: 'Thanks for stopping by the stadium. Pick a zone in the rundown and I will run you there.' })
   }
 

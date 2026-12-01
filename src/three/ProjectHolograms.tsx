@@ -13,7 +13,7 @@ const H = 4
 function Card({ project, index }: { project: Project; index: number }) {
   const { position, rotationY } = projectCardTransform(index, projects.length)
   const tex = useCanvasTexture(1024, 640, (ctx, w, h) =>
-    drawCard(ctx, w, h, { index, title: project.title, play: project.play, short: project.short, tags: project.tags, badge: project.badge }),
+    drawCard(ctx, w, h, { index, title: project.title, short: project.short, tags: project.tags, badge: project.badge }),
   )
   const group = useRef<Group>(null)
   const mat = useRef<MeshBasicMaterial>(null)
@@ -25,7 +25,8 @@ function Card({ project, index }: { project: Project; index: number }) {
   useFrame((state, dt) => {
     const { section, item, reducedMotion } = useStore.getState()
     const selected = section === 'projects' && item.projects === index
-    const dimmed = section === 'projects' && item.projects !== null && !selected
+    // another zone is open, or another card in this one: step back so the open one reads
+    const dimmed = section !== null && (section !== 'projects' || (item.projects !== null && !selected))
     const t = state.clock.elapsedTime
     if (group.current) {
       const s = selected ? 1.12 : hover ? 1.06 : 1
@@ -34,7 +35,7 @@ function Card({ project, index }: { project: Project; index: number }) {
       group.current.position.y = position[1] + (reducedMotion ? 0 : Math.sin(t * 1.1 + index) * 0.18)
     }
     if (mat.current) {
-      const o = dimmed ? 0.35 : 0.95
+      const o = dimmed ? (section === 'projects' ? 0.35 : 0.22) : 0.95
       mat.current.opacity += (o - mat.current.opacity) * Math.min(1, dt * 6)
     }
     if (beam.current) beam.current.opacity = selected || hover ? 0.22 : 0.12
