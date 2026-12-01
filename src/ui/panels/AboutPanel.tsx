@@ -1,4 +1,5 @@
 import { education, profile } from '../../data/portfolio'
+import { leadRole, seeking } from '../../lib/role'
 import { useStore } from '../../state/store'
 import { Panel, Reveal, Tags } from '../Panel'
 
@@ -91,7 +92,13 @@ export function AboutPanel() {
       {!tour && (
         <Reveal delay={0.34} className="mt-5 rounded-sm border border-white/15 bg-white/[0.05] p-4 text-sm text-silver">
           <p className="font-semibold text-ink">What I'm looking for</p>
-          <p className="mt-1">{profile.availability}</p>
+          <p className="mt-1">{seeking}</p>
+          {/* a role link narrows the headline; the rest stay one click deep for a neighbouring role */}
+          {leadRole && (
+            <p className="mt-1 text-silver-dim">
+              Also open to {Object.values(profile.openTo).filter((r) => r !== leadRole).join(', ')}.
+            </p>
+          )}
         </Reveal>
       )}
     </Panel>

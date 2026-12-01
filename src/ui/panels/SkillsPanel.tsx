@@ -46,8 +46,7 @@ export function SkillsPanel() {
       )}
 
       <motion.section key={group.id} initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={tour ? '' : 'mt-5'} role="tabpanel">
-        <p className="kicker">Drill: {group.drill}</p>
-        <h3 className="display mt-2 text-2xl">{group.name}</h3>
+        <h3 className="display text-2xl">{group.name}</h3>
         <ul className="mt-4 grid grid-cols-2 gap-2">
           {group.skills.map((s, i) => {
             const count = whereUsed(s).length

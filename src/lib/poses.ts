@@ -65,8 +65,8 @@ export const ACTIONS: Record<Action, Frame[]> = {
   ],
   wave: [
     [0, {}],
-    [0.15, { rShZ: 2.5, rEl: 0.6, twist: 0.1 }],
-    [0.85, { rShZ: 2.5, rEl: 0.6, twist: 0.1 }],
+    [0.16, { rShZ: 1.75, rShX: 0.2, rEl: 1.3, twist: 0.08, lean: -0.02, lShZ: 0.08, lEl: 0.2 }],
+    [0.84, { rShZ: 1.75, rShX: 0.2, rEl: 1.3, twist: 0.08, lean: -0.02, lShZ: 0.08, lEl: 0.2 }],
     [1, {}],
   ],
   pickup: [

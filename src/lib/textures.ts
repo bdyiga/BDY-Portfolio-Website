@@ -255,7 +255,7 @@ export function drawCard(
   ctx: CanvasRenderingContext2D,
   W: number,
   H: number,
-  d: { index: number; title: string; play: string; short: string; tags: string[]; badge?: string },
+  d: { index: number; title: string; short: string; tags: string[]; badge?: string },
 ) {
   ctx.clearRect(0, 0, W, H)
   const g = ctx.createLinearGradient(0, 0, 0, H)
@@ -275,7 +275,7 @@ export function drawCard(
   setFont(ctx, 600, 30, MONO, false)
   ctx.fillStyle = PALETTE.accent
   ctx.textBaseline = 'top'
-  ctx.fillText(`PLAY ${String(d.index + 1).padStart(2, '0')} · ${d.play.toUpperCase()}`, pad, pad)
+  ctx.fillText(`PROJECT ${String(d.index + 1).padStart(2, '0')}`, pad, pad)
 
   if (d.badge) {
     setFont(ctx, 800, 26, MONO, false)
@@ -469,7 +469,7 @@ export function drawTowerPanel(ctx: CanvasRenderingContext2D, W: number, H: numb
     }
 }
 
-/** Experience totem face: a vertical LED scoreboard for one match period. */
+/** Experience totem face: a vertical LED scoreboard for one role. */
 export function drawTotem(
   ctx: CanvasRenderingContext2D,
   W: number,
@@ -484,7 +484,7 @@ export function drawTotem(
   ctx.textBaseline = 'middle'
   setFont(ctx, 600, 34, MONO, false)
   ctx.fillStyle = PALETTE.silver
-  ctx.fillText(`PERIOD ${d.index + 1}`, W / 2, 70)
+  ctx.fillText(`ROLE ${d.index + 1}`, W / 2, 70)
   setFont(ctx, 900, 150)
   ctx.fillStyle = PALETTE.accent
   ctx.fillText(String(d.year), W / 2, 210)

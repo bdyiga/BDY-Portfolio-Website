@@ -20,7 +20,7 @@ export function ProjectsPanel() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="kicker">
-                  Play {String(index + 1).padStart(2, '0')}
+                  Project {String(index + 1).padStart(2, '0')}
                   {p.period ? ` · ${p.period}` : ''}
                   {p.badge ? ` · ${p.badge}` : ''}
                 </p>
@@ -83,7 +83,7 @@ export function ProjectsPanel() {
             )}
             {p.steps && p.steps.length > 0 && (
               <div className="mt-4">
-                <p className="kicker mb-1.5">The play: {p.play}</p>
+                <p className="kicker mb-1.5">How it works</p>
                 <PlayDiagram steps={p.steps} label={p.title} />
               </div>
             )}
@@ -94,7 +94,7 @@ export function ProjectsPanel() {
       )}
 
       {!tour && (
-        <ol className="grid grid-cols-1 border-t border-white/10" aria-label="Playbook">
+        <ol className="grid grid-cols-1 border-t border-white/10" aria-label="All projects">
           {projects.map((proj, i) => (
             <li key={proj.id} className="border-b border-white/10">
               <button

@@ -22,13 +22,13 @@ export function ExperiencePanel() {
       {!tour && (
         <>
           <p className="text-sm text-silver">
-            The match so far, from kick-off in 2023 to the latest whistle. Each period is a role. Select one to see the play-by-play.
+            Every role so far, from {experiences[0].year} to now. Select one for the details.
           </p>
 
           {/* match progression bar */}
           <div className="mt-6 px-2">
             <div className="flex justify-between font-mono text-[0.65rem] uppercase tracking-widest text-silver-dim">
-              <span>Kick-off</span>
+              <span>First role</span>
               <span>Now</span>
             </div>
             <div className="relative mt-3 h-1.5 rounded-full bg-white/10">
@@ -71,7 +71,9 @@ export function ExperiencePanel() {
       >
         <div className="rounded-sm border border-white/10 bg-black/40 p-4">
           <div className="flex items-baseline justify-between gap-2 font-mono text-[0.7rem] uppercase tracking-widest text-silver-dim">
-            <span>Period {index + 1}</span>
+            <span>
+              Role {index + 1} of {experiences.length}
+            </span>
             <span>
               {e.start} – {e.end}
             </span>
@@ -97,7 +99,7 @@ export function ExperiencePanel() {
         </Reveal>
 
         <Reveal delay={0.2} className="mt-5">
-          <p className="kicker mb-2">Play-by-play</p>
+          <p className="kicker mb-2">What I did</p>
           <ul className="space-y-2 text-[0.93rem] leading-relaxed text-silver">
             {e.responsibilities.map((r) => (
               <li key={r} className="flex gap-2">
@@ -108,7 +110,7 @@ export function ExperiencePanel() {
           </ul>
         </Reveal>
         <Reveal delay={0.28} className="mt-5">
-          <p className="kicker mb-2">Kit bag</p>
+          <p className="kicker mb-2">Tools</p>
           <Tags items={e.tech} delay={0.3} />
         </Reveal>
       </motion.article>

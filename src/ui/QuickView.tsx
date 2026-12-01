@@ -1,18 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { AnimatePresence, animate, motion, useInView, useMotionValueEvent, useScroll, useSpring, useTransform } from 'motion/react'
-import { education, experiences, leadership, profile, projects, skillGroups, whereUsed } from '../data/portfolio'
-import { cheer, thud, whistle } from '../lib/sound'
+import { AnimatePresence, animate, motion, useInView, useScroll, useSpring, useTransform } from 'motion/react'
+import { education, experiences, featuredProjectIds, leadership, profile, projects, skillGroups, whereUsed } from '../data/portfolio'
+import { seeking } from '../lib/role'
+import { cheer, thud } from '../lib/sound'
 import { useStore } from '../state/store'
 import { SoundToggle } from './HUD'
 import { CloseIcon, CopyIcon, DownloadIcon, ExternalIcon, GithubIcon, LinkedinIcon, MailIcon, StadiumIcon, WhistleIcon } from './icons'
 
 /**
  * The recruiter-friendly, conventional one-page portfolio (and the no-WebGL
- * fallback), laid out like a match programme: kick-off, match log, playbook,
- * training ground, team sheet, full time. Light and calm to read, with things
- * to touch: a match clock that runs as you scroll, project cards that open in
- * place, skills that light up the work that used them, a contact bar that stays
- * in reach, and a kick at goal at full time.
+ * fallback). Plain section names and one line of introduction, so a recruiter
+ * reads it in a minute; the rugby stays in the details: a ball that carries the
+ * scroll progress, project cards that open in place (the featured four first),
+ * skills that light up the work that used them, a contact bar that stays in
+ * reach, and a kick at goal at the end.
  */
 
 const SECTIONS = [
@@ -56,9 +57,7 @@ function Section({ id, children }: { id: SectionKey; children: ReactNode }) {
   return (
     <section id={`qv-${id}`} data-qv={id} aria-labelledby={`qv-${id}-h`} className="scroll-mt-32 border-t border-black/10 py-16">
       <Rise>
-        <p className="kicker">
-          {String(n + 1).padStart(2, '0')} · {s.label}
-        </p>
+        <p className="kicker">{String(n + 1).padStart(2, '0')}</p>
         <h2 id={`qv-${id}-h`} className="mt-2 text-2xl font-semibold tracking-tight md:text-3xl">
           {s.title}
         </h2>
@@ -97,24 +96,12 @@ function MatchClock({ container, active }: { container: React.RefObject<HTMLDivE
   const p = useSpring(scrollYProgress, { stiffness: 140, damping: 28, mass: 0.4 })
   const left = useTransform(p, (v) => `calc(${(v * 100).toFixed(2)}% - ${(v * 22).toFixed(1)}px)`)
   const fill = useTransform(p, (v) => `${(v * 100).toFixed(2)}%`)
-  const [clock, setClock] = useState({ min: 0, half: '1st half' })
-  useMotionValueEvent(scrollYProgress, 'change', (v) => {
-    const min = Math.min(80, Math.round(v * 80))
-    const half = v > 0.985 ? 'Full time' : min >= 40 ? '2nd half' : '1st half'
-    setClock((c) => {
-      if (c.min === min && c.half === half) return c
-      // the referee marks half time and full time (only if sound is on)
-      if (half !== c.half && half !== '1st half') whistle(half === 'Full time' ? 3 : 2)
-      return { min, half }
-    })
-  })
+  // the ball on the line is the progress; the label says plainly where you are
   const section = SECTIONS.find((s) => s.id === active)
   return (
     <div className="mx-auto flex h-6 max-w-5xl items-center gap-3 px-4 md:px-5">
-      <p className="flex shrink-0 items-center gap-1.5 font-mono text-[0.68rem] uppercase tracking-wider text-silver" aria-hidden>
-        <span className="rounded-sm bg-[#990000] px-1.5 py-px font-bold tabular-nums text-white">{String(clock.min).padStart(2, '0')}′</span>
-        <span>{clock.half}</span>
-        {section && <span className="hidden text-silver-dim sm:inline">· {section.label}</span>}
+      <p className="w-[5.5rem] shrink-0 font-mono text-[0.68rem] uppercase tracking-wider text-silver" aria-hidden>
+        {section?.nav ?? 'Overview'}
       </p>
       <div className="relative h-full flex-1" aria-hidden>
         {/* the field: try lines at the ends, the 22s and halfway between */}
@@ -226,7 +213,7 @@ function MatchLog({ lit }: { lit: Lit }) {
                   aria-expanded={isOpen}
                   aria-controls={`qv-exp-${e.id}-pbp`}
                 >
-                  {isOpen ? 'Hide the play-by-play' : 'Show the play-by-play'}
+                  {isOpen ? 'Hide details' : 'Show details'}
                   <motion.span animate={{ rotate: isOpen ? 90 : 0 }} className="inline-block">
                     ›
                   </motion.span>
@@ -264,7 +251,7 @@ function MatchLog({ lit }: { lit: Lit }) {
   )
 }
 
-function Playbook({ lit }: { lit: Lit }) {
+function Playbook({ lit, pinned }: { lit: Lit; pinned: boolean }) {
   // filter by the technologies that more than one project shares
   const filters = useMemo(() => {
     const count = new Map<string, number>()
@@ -276,7 +263,19 @@ function Playbook({ lit }: { lit: Lit }) {
   }, [])
   const [filter, setFilter] = useState<string | null>(null)
   const [openId, setOpenId] = useState<string | null>(null)
-  const shown = projects.map((p, i) => ({ p, i })).filter(({ p }) => !filter || p.tags.includes(filter))
+  const [all, setAll] = useState(false)
+  // the featured work first; the rest wait behind one button unless a filter is asking for them
+  const rank = (id: string) => {
+    const k = featuredProjectIds.indexOf(id)
+    return k < 0 ? featuredProjectIds.length : k
+  }
+  const matching = projects
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => !filter || p.tags.includes(filter))
+    .sort((a, b) => rank(a.p.id) - rank(b.p.id) || a.i - b.i)
+  const FIRST = 4
+  // a pinned skill can light (and jump to) any project, so then all of them show
+  const shown = all || filter || pinned ? matching : matching.filter((x, k) => k < FIRST || x.p.id === openId)
 
   return (
     <>
@@ -290,13 +289,13 @@ function Playbook({ lit }: { lit: Lit }) {
               filter === f ? 'border-[#990000] bg-[#990000] text-white' : 'border-black/15 bg-white text-silver hover:border-black/40'
             }`}
           >
-            {f ?? `All ${projects.length}`}
+            {f ?? 'All'}
           </button>
         ))}
       </div>
       <ul className="mt-6 grid gap-4 md:grid-cols-2">
         <AnimatePresence mode="popLayout" initial={false}>
-          {shown.map(({ p, i }) => {
+          {shown.map(({ p }) => {
             const open = openId === p.id
             const stack = p.stack ?? p.tags
             return (
@@ -312,7 +311,7 @@ function Playbook({ lit }: { lit: Lit }) {
                   open ? 'border-[#990000]/30 md:col-span-2' : 'border-black/8 hover:border-black/25'
                 } ${litClass(lit, litKey('project', p.id))}`}
               >
-                {/* the front of the card: the play, the title, one line. Click to open it in place */}
+                {/* the front of the card: when, the title, one line. Click to open it in place */}
                 <button
                   className="flex w-full items-start gap-3 p-5 text-left"
                   onClick={() => setOpenId(open ? null : p.id)}
@@ -320,10 +319,7 @@ function Playbook({ lit }: { lit: Lit }) {
                   aria-controls={`qv-proj-${p.id}-more`}
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs text-cream">
-                      Play {String(i + 1).padStart(2, '0')} · {p.play}
-                      {p.period ? <span className="text-silver-dim"> · {p.period}</span> : null}
-                    </span>
+                    {p.period && <span className="block font-mono text-xs text-silver-dim">{p.period}</span>}
                     <span className="mt-1 block text-lg font-bold text-ink">
                       {p.title}
                       {p.badge && (
@@ -411,6 +407,11 @@ function Playbook({ lit }: { lit: Lit }) {
           })}
         </AnimatePresence>
       </ul>
+      {shown.length < matching.length && (
+        <button className="btn btn-ghost mt-4" onClick={() => setAll(true)}>
+          Show all {matching.length} projects
+        </button>
+      )}
     </>
   )
 }
@@ -901,10 +902,10 @@ export function QuickView() {
             >
               {profile.name}
             </h1>
-            <p className="mt-4 text-lg italic text-silver md:text-xl">“{profile.tagline}”</p>
-            <p className="mt-2 text-sm text-silver-dim">{profile.roles.join(' · ')}</p>
-            <p className="mt-5 max-w-xl text-silver">
-              {education.degree} ({education.specialization}) with minors in {education.minors.join(' and ')} at {education.school}. {profile.availability}
+            {/* one line on who and what: the quote and the tagline live further down and on the stadium */}
+            <p className="mt-4 max-w-xl text-lg text-silver">
+              {education.degree} ({education.specialization}) with minors in {education.minors.join(' and ')} at {education.school}.{' '}
+              <span className="font-semibold text-ink">{seeking}</span>
             </p>
             <div className="mt-7 flex flex-wrap gap-2">
               <a className="btn btn-calm max-w-full" href={`mailto:${profile.email}`}>
@@ -958,7 +959,7 @@ export function QuickView() {
         </Section>
 
         <Section id="projects">
-          <Playbook lit={lit} />
+          <Playbook lit={lit} pinned={skill !== null} />
         </Section>
 
         <Section id="skills">
