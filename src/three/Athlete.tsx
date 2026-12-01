@@ -24,7 +24,7 @@ import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import athleteUrl from '../assets/athlete.glb?url'
 import { ACTION_DURATION, player, playAction, yawTo, type Action } from '../lib/player'
-import { ACTIONS, IDLE, KEYS, sample, wrapAngle, type Pose } from '../lib/poses'
+import { wrapAngle } from '../lib/poses'
 import { ball, BALL_CARRY_SCALE } from '../lib/sceneState'
 import { SECTION_BY_ID } from '../lib/sections'
 import { IU, setFont, HEAD } from '../lib/textures'
@@ -33,10 +33,10 @@ import { BALL_LENGTH, BALL_RADIUS } from './RugbyBall'
 import { useCanvasTexture } from './useCanvasTexture'
 
 /**
- * The rigged #13: a CC0 base character (Quaternius) driven by motion-capture
- * clips, with the kit painted on in the shader and the hand-keyed moves from
- * poses.ts layered on top. Two-bone IK keeps his hands on the ball wherever
- * the clips and the moves put it.
+ * The rigged #13: a CC0 base character (Quaternius) with motion-capture
+ * running and moves keyed in Blender (scripts/athlete/moves.py), wearing kit
+ * built here from the body. Two-bone IK keeps his hands on the ball wherever
+ * the clips put it.
  */
 
 /** Model is 1.81 m; the stadium's #13 has always been drawn at hero scale (hips at 1.61 m). */
@@ -85,18 +85,23 @@ function drawPrint(ctx: CanvasRenderingContext2D, W: number, H: number) {
  * Paints the kit onto the bare base mesh by where each point sits in the bind
  * pose (a T-pose, metres, facing +Z): boots, hooped socks, cream shorts with
  * crimson side stripes, the crimson jersey with cream cuffs and a buttoned
- * placket, a short dark crop, and the skin toned to match. For a garment (the
- * loose shirt or shorts worn over the body) it colours that piece alone, as flat
- * cloth: none of the base texture's painted muscle, and a darker inside where it shows.
+ * placket, a short dark crop, and the skin toned to match. With `shell`, it
+ * colours the loose jersey that sits over the body instead (all shirt).
  */
-type Part = 'body' | 'shirt' | 'shorts'
-function dressBody(base: MeshStandardMaterial, print: Texture, part: Part = 'body') {
+type Garment = 'shirt' | 'shorts' | 'boots'
+
+function dressBody(base: MeshStandardMaterial, print: Texture, shell?: Garment) {
   const m = base.clone()
-  if (part !== 'body') {
-    m.defines = { ...m.defines, GARMENT: '', [part === 'shirt' ? 'SHIRT' : 'SHORTS']: '' }
-    m.map = m.normalMap = m.aoMap = m.roughnessMap = m.metalnessMap = null
-    m.color.set('#ffffff')
+  if (shell) {
+    m.defines = { ...m.defines, SHELL: '', [`SHELL_${shell.toUpperCase()}`]: '' }
+    // fabric and leather: no muscle detail from the body's normal map
+    m.normalMap = null
+    // seen from below, the inside of a hem or a sleeve
     m.side = DoubleSide
+    // where the garment and the skin nearly touch, the garment wins
+    m.polygonOffset = true
+    m.polygonOffsetFactor = -2
+    m.polygonOffsetUnits = -4
   }
   m.roughness = 0.62
   m.metalness = 0
@@ -132,6 +137,10 @@ float ax = abs(kp.x);
 float neckR = length(vec2(kp.x, kp.z + 0.02));
 float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
 float shade = clamp(lum / 0.32, 0.6, 1.25);
+#ifdef SHELL
+// fabric takes its shading from the light, not from the skin texture underneath
+shade = 1.0;
+#endif
 
 float boot = 1.0 - above(kp.y, 0.135);
 float sock = (1.0 - boot) * (1.0 - above(kp.y, 0.5));
@@ -142,14 +151,18 @@ float stripe = shorts * step(0.04, ax) * step(0.55, sign(kp.x) * kn.x) * (1.0 - 
 float torso = above(kp.y, 0.97) * (1.0 - above(ax, 0.37));
 float neckOpen = (1.0 - above(neckR, 0.09)) * above(kp.y, 1.47);
 float jersey = torso * (1.0 - neckOpen) * (1.0 - above(kp.y, mix(1.53, 1.62, above(ax, 0.1))));
-#ifdef SHIRT
-// the loose shirt: all of it is jersey
+// a garment surface over the body: all of it is that garment
+#ifdef SHELL_SHIRT
 jersey = 1.0; boot = 0.0; sock = 0.0; hoop = 0.0; shorts = 0.0; shortsHem = 0.0; stripe = 0.0;
 #endif
-#ifdef SHORTS
-// the loose shorts: all shorts, hemmed in crimson, a stripe down the outside of each leg
-shorts = 1.0; shortsHem = 1.0 - above(kp.y, 0.735); jersey = 0.0; boot = 0.0; sock = 0.0; hoop = 0.0;
+#ifdef SHELL_SHORTS
+jersey = 0.0; boot = 0.0; sock = 0.0; hoop = 0.0; shorts = 1.0;
+// hemmed in crimson, a narrow stripe down the outside of each leg
+shortsHem = 1.0 - above(kp.y, 0.735);
 stripe = step(0.04, ax) * step(0.55, sign(kp.x) * kn.x) * (1.0 - above(abs(kp.z + 0.035), 0.013));
+#endif
+#ifdef SHELL_BOOTS
+jersey = 0.0; sock = 0.0; hoop = 0.0; shorts = 0.0; shortsHem = 0.0; stripe = 0.0; boot = 1.0;
 #endif
 float cuff = jersey * above(ax, 0.35);
 float piping = jersey * step(0.85, abs(kn.x)) * step(ax, 0.26) * (1.0 - above(abs(kp.z + 0.01), 0.007)) * (1.0 - above(kp.y, 1.38));
@@ -159,7 +172,7 @@ float bd = min(min(abs(kp.y - 1.395), abs(kp.y - 1.43)), abs(kp.y - 1.465));
 float button = placket * (1.0 - above(length(vec2(kp.x, bd)), 0.0055));
 float hairline = mix(1.665, 1.772, smoothstep(-0.06, 0.075, kp.z));
 float hair = above(kp.y, hairline) * (1.0 - above(neckR, 0.16)) * above(kp.y, 1.58);
-#ifdef GARMENT
+#ifdef SHELL
 hair = 0.0;
 #endif
 
@@ -183,9 +196,8 @@ vec4 ink = texture2D(uPrint, onBack > 0.5 ? backUv : chestUv) * max(onBack, onCh
 kitCol = mix(kitCol, ink.rgb, ink.a);
 
 vec3 skin = diffuseColor.rgb * uSkin;
-// cloth is shaded by the light alone: the base texture's painted muscle would show through it
-diffuseColor.rgb = mix(skin, kitCol, kit);
-#ifdef GARMENT
+diffuseColor.rgb = mix(skin, kitCol * shade, kit);
+#ifdef SHELL
 if (!gl_FrontFacing) diffuseColor.rgb *= 0.42;
 #endif
 diffuseColor.rgb = mix(diffuseColor.rgb, uHair * shade, hair * (1.0 - kit));
@@ -194,15 +206,15 @@ float cloth = max(kit, hair);`,
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.86, cloth);\nroughnessFactor = mix(roughnessFactor, 0.35, boot);')
       .replace(
         '#include <normal_fragment_maps>',
-        ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * (1.0 - cloth);'),
+        ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;', 'mapN.xy *= normalScale * mix(1.0, 0.3, cloth);'),
       )
   }
-  m.customProgramCacheKey = () => `athlete-${part}`
+  m.customProgramCacheKey = () => `athlete-${shell ?? 'kit'}`
   return m
 }
 
 /* ------------------------------------------------------------------ */
-/* The shirt: a loose jersey shell and a polo collar                   */
+/* The kit: shirt, shorts and boots as garments, and a polo collar     */
 /* ------------------------------------------------------------------ */
 
 const smooth01 = (a: number, b: number, x: number) => {
@@ -221,11 +233,15 @@ type GarmentSpec = {
   offset: (x: number, y: number) => number
   /** Moves a point on an open edge onto a clean hem line. */
   hem: (p: Vector3) => void
+  /** Smoothing passes: fabric skims over muscle; a boot hides the toes. */
+  smooth: number
+  /** Keep it off the skin while smoothing (cloth); a boot may pull in over the toes instead. */
+  clamp: boolean
 }
 
 /** The shirt: torso and short sleeves, down over the hips, open at the neck. */
 const SHIRT: GarmentSpec = {
-  name: 'Jersey',
+  name: 'Kit-shirt',
   covers: (x, y, z) => {
     const ax = Math.abs(x)
     if (y < 0.955 || ax > 0.372) return false
@@ -238,17 +254,32 @@ const SHIRT: GarmentSpec = {
     if (p.y < 1.1) p.y = 0.945
     else if (Math.abs(p.x) > 0.3 && p.y > 1.2) p.x = Math.sign(p.x) * 0.376
   },
+  smooth: 6,
+  clamp: true,
 }
 
 /** Rugby shorts: hips to mid-thigh, cut loose in the leg, the waistband tucked under the shirt. */
 const SHORTS: GarmentSpec = {
-  name: 'Shorts',
-  covers: (x, y) => y >= 0.7 && y <= 0.99 && Math.abs(x) < 0.3,
-  offset: (_x, y) => 0.011 + 0.024 * smooth01(0.88, 0.7, y),
+  name: 'Kit-shorts',
+  covers: (x, y) => y >= 0.69 && y <= 0.985 && Math.abs(x) < 0.3,
+  // a touch fuller between the legs, where the body would otherwise show through
+  offset: (x, y) => 0.011 + 0.024 * smooth01(0.85, 0.69, y) + 0.02 * smooth01(0.08, 0.0, Math.abs(x)) * smooth01(0.95, 0.82, y),
   hem: (p) => {
-    if (p.y < 0.82) p.y = 0.695
-    else if (p.y > 0.9) p.y = 0.99
+    if (p.y < 0.82) p.y = 0.685
+    else if (p.y > 0.9) p.y = 0.985
   },
+  smooth: 8,
+  clamp: true,
+}
+
+/** Boots over the foot and ankle: the toes disappear into the toe box. */
+const BOOTS: GarmentSpec = {
+  name: 'Kit-boots',
+  covers: (_x, y) => y <= 0.16,
+  offset: (_x, y) => 0.008 + 0.006 * smooth01(0.06, 0.0, y),
+  hem: () => {},
+  smooth: 16,
+  clamp: false,
 }
 
 /**
@@ -338,7 +369,7 @@ function buildGarment(body: SkinnedMesh, material: MeshStandardMaterial, spec: G
   const P = base.map((b, j) => b.clone().addScaledVector(normal[j], off[j]))
   const next = P.map((p) => p.clone())
   const avg = new Vector3()
-  for (let it = 0; it < 6; it++)
+  for (let it = 0; it < spec.smooth; it++)
     for (const f of [0.6, -0.62]) {
       for (let j = 0; j < n; j++) {
         // an edge smooths only along itself, so the hem keeps its line
@@ -351,7 +382,7 @@ function buildGarment(body: SkinnedMesh, material: MeshStandardMaterial, spec: G
       }
       for (let j = 0; j < n; j++) {
         const d = v.subVectors(next[j], base[j]).dot(normal[j])
-        if (d < off[j] * 0.8) next[j].addScaledVector(normal[j], off[j] * 0.8 - d)
+        if (spec.clamp && d < off[j] * 0.8) next[j].addScaledVector(normal[j], off[j] * 0.8 - d)
         P[j].copy(next[j])
       }
     }
@@ -437,10 +468,10 @@ function buildCollar(body: SkinnedMesh, shirtEdge: EdgePoint[]) {
   // rows from the neckline up the stand, then out and down over it
   const rows = [
     { dr: -0.002, dy: 0 },
-    { dr: -0.006, dy: 0.02 },
-    { dr: 0.001, dy: 0.017 },
-    { dr: 0.008, dy: 0.007 },
-    { dr: 0.012, dy: -0.002 },
+    { dr: -0.008, dy: 0.026 },
+    { dr: 0.004, dy: 0.02 },
+    { dr: 0.018, dy: 0.004 },
+    { dr: 0.026, dy: -0.01 },
   ]
   const P: number[] = []
   const SI: number[] = []
@@ -454,8 +485,8 @@ function buildCollar(body: SkinnedMesh, shirtEdge: EdgePoint[]) {
     const tip = smooth01(gap + 0.6, gap, Math.min(th, Math.PI * 2 - th))
     rows.forEach((row, j) => {
       const fold = j >= 2 ? (j - 1) / (rows.length - 2) : 0
-      const r = nl.r + row.dr + fold * tip * 0.008
-      const y = nl.y + row.dy - fold * tip * 0.016
+      const r = nl.r + row.dr + fold * tip * 0.014
+      const y = nl.y + row.dy - fold * tip * 0.022
       P.push(cx + Math.sin(signed) * r, y, cz + Math.cos(signed) * r)
       SI.push(...nl.skin.si)
       SW.push(...nl.skin.sw)
@@ -511,43 +542,13 @@ const _s2 = new Vector3()
 const _s3 = new Vector3()
 const _h = Array.from({ length: 6 }, () => new Vector3())
 const _lk = { q: new Quaternion(), inv: new Quaternion(), a: new Vector3(), want: new Vector3(), cur: new Vector3() }
-const _pose = { ...IDLE } as Pose
 
-/**
- * Hand-keyed targets for the kick (right foot), as wrist positions in his own
- * frame (metres: x to his left, y up, z ahead). The left arm flies out wide for
- * balance as the leg swings, then comes across on the follow-through; the right
- * arm goes back and out, then swings forward with the leg.
- */
-const KICK_HANDS: Record<'l' | 'r', [number, [number, number, number]][]> = {
-  l: [
-    [0, [0.85, 2.3, 0.3]],
-    [0.18, [0.9, 2.35, 0.25]],
-    [0.45, [1.15, 2.5, 0.05]],
-    [0.7, [1.0, 2.4, 0.4]],
-    [1, [1.0, 2.4, 0.4]],
-  ],
-  r: [
-    [0, [-0.6, 1.8, -0.45]],
-    [0.18, [-0.65, 1.8, -0.5]],
-    [0.45, [-0.8, 1.85, -0.55]],
-    [0.7, [-0.4, 2.05, 0.6]],
-    [1, [-0.4, 2.05, 0.6]],
-  ],
-}
-function keyed(frames: [number, [number, number, number]][], t: number, out: Vector3) {
-  let i = 0
-  while (i < frames.length - 2 && t > frames[i + 1][0]) i++
-  const [t0, a] = frames[i]
-  const [t1, b] = frames[i + 1]
-  const k = MathUtils.smoothstep((t - t0) / Math.max(1e-4, t1 - t0), 0, 1)
-  return out.set(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k)
-}
 /** Finger curl around the ball, per joint (base, middle, tip); the little finger closes a touch more. */
 const CURL = [0.35, 0.6, 0.45]
 
 type Loop = 'walk' | 'jog' | 'sprint'
 const LOOPS: Loop[] = ['walk', 'jog', 'sprint']
+const MOVES = Object.keys(ACTION_DURATION) as Action[]
 const FINGERS = ['index', 'middle', 'ring', 'pinky']
 
 /** Rotate a bone by a world-space rotation, keeping its parent where it is. */
@@ -629,9 +630,6 @@ function buildRig(scene: Object3D) {
       palm: localAxis(hand, new Vector3(0, -1, 0)),
       finger: localAxis(hand, new Vector3(sign, 0, 0)),
       fingers: FINGERS.flatMap((f) => [1, 2, 3].map((i) => bone(`${f}_0${i}_${s}`))).map((b) => ({ b, axis: localAxis(b, Z) })),
-      /** The thumb's joints, base to tip, and the point at its end: aimed, not curled, so it can oppose the fingers. */
-      thumb: [1, 2, 3].map((i) => bone(`thumb_0${i}_${s}`)),
-      thumbTip: bone(`thumb_04_leaf_${s}`),
       /**
        * Every finger joint and the thumb, with its rest (T-pose, straight) orientation, which opens
        * the hand, and a relaxed one: a soft curl, more toward the little finger, the thumb near flat.
@@ -646,6 +644,9 @@ function buildRig(scene: Object3D) {
           return { b, rest, relaxed }
         }),
       ),
+      /** The thumb's joints, base to tip, and the point at its end: aimed, not curled, so it can oppose the fingers. */
+      thumb: [1, 2, 3].map((i) => bone(`thumb_0${i}_${s}`)),
+      thumbTip: bone(`thumb_04_leaf_${s}`),
     }
   }
 
@@ -721,7 +722,7 @@ export default function Athlete() {
     let body: SkinnedMesh | null = null
     scene.traverse((o) => {
       const m = o as SkinnedMesh
-      if (!m.isSkinnedMesh || m.name === SHIRT.name || m.name === SHORTS.name || m.name === 'Collar') return
+      if (!m.isSkinnedMesh || m.name.startsWith('Kit-') || m.name === 'Collar') return
       m.frustumCulled = false
       m.castShadow = true
       const mat = m.material as MeshStandardMaterial
@@ -731,13 +732,13 @@ export default function Athlete() {
         m.material = dressBody(m.userData.base as MeshStandardMaterial, print)
       } else if (mat.name === 'MI_Hair_1') mat.color.set('#3a2a20')
     })
-    // the shirt, its collar and the shorts, built once (the memo can run twice in development)
+    // the kit and its collar, built once (the memo can run twice in development)
     const dressed = body as SkinnedMesh | null
     if (dressed && !dressed.parent?.getObjectByName(SHIRT.name)) {
       const base = dressed.userData.base as MeshStandardMaterial
       const shirt = buildGarment(dressed, dressBody(base, print, 'shirt'), SHIRT)
-      const shorts = buildGarment(dressed, dressBody(base, print, 'shorts'), SHORTS)
-      dressed.parent!.add(shorts.mesh, shirt.mesh, buildCollar(dressed, shirt.edge))
+      for (const [part, spec] of [['shorts', SHORTS], ['boots', BOOTS]] as const) dressed.parent!.add(buildGarment(dressed, dressBody(base, print, part), spec).mesh)
+      dressed.parent!.add(shirt.mesh, buildCollar(dressed, shirt.edge))
     }
     const rig = buildRig(scene)
     const mixer = new AnimationMixer(scene)
@@ -753,12 +754,13 @@ export default function Athlete() {
         return [n, { action: a, ...measureLoop(mixer, a, scene, rig.l.foot) }]
       }),
     ) as Record<Loop, { action: AnimationAction; offset: number; speed: number; cycle: number }>
-    return { scene, rig, mixer, idle, loops }
+    const moves = Object.fromEntries(MOVES.map((n) => [n, clip(n)])) as Record<Action, AnimationAction>
+    return { scene, rig, mixer, idle, loops, moves }
   }, [gltf, print])
 
   const state = useRef({
-    cur: { ...IDLE } as Pose,
-    target: { ...IDLE } as Pose,
+    /** Turn toward the zone being hovered (radians). */
+    glance: 0,
     prev: player.pos.clone(),
     prevYaw: player.yaw,
     speed: 0,
@@ -773,16 +775,16 @@ export default function Athlete() {
     lookW: 0,
     /** 0 when the ball has just been taken, 1 once it is settled in his hands. */
     grab: 0,
-    feet: [new Vector3(), new Vector3()],
     ballAt: new Vector3(),
     hold: new Quaternion(),
   })
 
   useEffect(() => {
-    const { mixer, idle, loops } = rigged
+    const { mixer, idle, loops, moves } = rigged
     idle.play()
-    // the loops are scrubbed by the stride phase, never by the mixer's clock
+    // the loops are scrubbed by the stride phase and the moves by the action's progress, never by the mixer's clock
     for (const n of LOOPS) loops[n].action.setEffectiveTimeScale(0).setEffectiveWeight(0).play()
+    for (const n of MOVES) moves[n].setEffectiveTimeScale(0).setEffectiveWeight(0).play()
     return () => void mixer.stopAllAction()
   }, [rigged])
 
@@ -790,7 +792,7 @@ export default function Athlete() {
     const dt = Math.min(rawDt, 1 / 30)
     const s = state.current
     const { reducedMotion, hovered, phase } = useStore.getState()
-    const { scene, rig, mixer, idle, loops } = rigged
+    const { rig, mixer, idle, loops, moves } = rigged
     const g = root.current
     if (!g) return
 
@@ -825,39 +827,31 @@ export default function Athlete() {
       moving += w[i + 1]
     })
     if (moving > 0) s.phase = (s.phase + (Math.min(sp, marks[3] * 1.3) * dt) / (cycle / moving)) % 1
-    idle.setEffectiveWeight(w[0])
+
+    /* ---- a move takes over from whatever he was doing, and hands back at the end ---- */
+    const act: Action | null = player.mode === 'action' ? player.action : null
+    const at = player.actionT
+    const moveW = act ? smoothstep(0, 0.1, at) * (1 - smoothstep(0.9, 1, at)) : 0
+    for (const n of MOVES) {
+      const m = moves[n]
+      m.setEffectiveWeight(n === act ? moveW : 0)
+      if (n === act) m.time = at * m.getClip().duration
+    }
+    idle.setEffectiveWeight(w[0] * (1 - moveW))
     idle.setEffectiveTimeScale(reducedMotion ? 0 : 1)
     LOOPS.forEach((n, i) => {
       const l = loops[n]
-      l.action.setEffectiveWeight(w[i + 1])
+      l.action.setEffectiveWeight(w[i + 1] * (1 - moveW))
       l.action.time = ((s.phase + l.offset) % 1) * l.action.getClip().duration
     })
     mixer.update(dt)
-    scene.position.y = 0
     g.updateMatrixWorld(true)
 
-    /* ---- the hand-keyed layer: actions, glances, crouches ---- */
-    const target = s.target
-    const act: Action | null = player.mode === 'action' ? player.action : null
-    if (act) {
-      sample(ACTIONS[act], player.actionT, target)
-    } else {
-      Object.assign(target, IDLE)
-      if (hovered && phase === 'world' && player.mode === 'idle') {
-        const diff = MathUtils.clamp(wrapAngle(yawTo(player.pos, SECTION_BY_ID[hovered].hotspot) - player.yaw), -1.1, 1.1)
-        target.twist = diff * 0.45
-        target.head = diff * 0.5
-      }
-    }
-    const k = 1 - Math.exp(-dt * 14)
-    for (const key of KEYS) s.cur[key] += (target[key] - s.cur[key]) * k
-    const p = s.cur
-    const d = (key: keyof Pose) => p[key] - IDLE[key]
-
-    rig.l.foot.getWorldPosition(s.feet[0])
-    rig.r.foot.getWorldPosition(s.feet[1])
-    scene.position.y = p.bob
-    g.updateMatrixWorld(true)
+    /* ---- standing still, he turns toward the zone the visitor is pointing at ---- */
+    let glance = 0
+    if (!act && hovered && phase === 'world' && player.mode === 'idle')
+      glance = MathUtils.clamp(wrapAngle(yawTo(player.pos, SECTION_BY_ID[hovered].hotspot) - player.yaw), -1.1, 1.1)
+    s.glance += (glance - s.glance) * (1 - Math.exp(-dt * 14))
 
     const charQ = g.getWorldQuaternion(new Quaternion())
     const charInv = charQ.clone().invert()
@@ -871,48 +865,10 @@ export default function Athlete() {
       b.quaternion.multiply(_qa.setFromAxisAngle(axis, angle))
       b.updateMatrixWorld(true)
     }
-    for (const b of rig.spine) {
-      turn(b, X, d('lean') / 3)
-      turn(b, Y, d('twist') / 3)
-    }
-    turn(rig.head, Y, d('head'))
-    for (const sd of [rig.l, rig.r]) {
-      const L = sd === rig.l
-      turn(sd.upper, X, -d(L ? 'lShX' : 'rShX'))
-      // standing, the idle clip holds his arms flared out like a bodybuilder's: let them hang closer in
-      turn(sd.upper, Z, sd.sign * (d(L ? 'lShZ' : 'rShZ') - 0.11 * w[0] * (1 - s.carry)))
-      hinge(sd.lower, sd.elbowAxis, -sd.sign * d(L ? 'lEl' : 'rEl'))
-      turn(sd.thigh, X, -d(L ? 'lHip' : 'rHip'))
-      hinge(sd.calf, sd.kneeAxis, d(L ? 'lKnee' : 'rKnee'))
-    }
-    // the clips hold tight fists; with nothing in them his hands hang loose, half open
-    const relax = 1 - s.carry
-    if (relax > 0.002) for (const sd of [rig.l, rig.r]) for (const f of sd.digits) f.b.quaternion.slerp(f.relaxed, relax)
+    for (const b of rig.spine) turn(b, Y, (s.glance * 0.45) / 3)
+    turn(rig.head, Y, s.glance * 0.5)
 
-    const at = player.actionT
-    const env = (a: number, b: number) => smoothstep(0, a, at) * (1 - smoothstep(b, 1, at))
-    const kickEnv = act === 'kick' ? env(0.12, 0.85) : 0
-    const passEnv = act === 'pass' ? env(0.15, 0.85) : 0
     const charPoint = (x: number, y: number, z: number, out: Vector3) => out.set(x, y, z).applyQuaternion(charQ).add(g.position)
-
-    // the pass is driven from the hips: they turn a beat before the shoulders
-    if (passEnv > 0) {
-      sample(ACTIONS.pass, Math.min(1, at + 0.12), _pose)
-      turn(rig.pelvis, Y, (_pose.twist - IDLE.twist) * 0.5 * passEnv)
-    }
-
-    // feet stay planted in a crouch, through the pass, and under the standing leg of the kick
-    const plant = MathUtils.clamp(-p.bob * 6, 0, 1)
-    const sides: [Side, Vector3, number][] = [
-      [rig.l, s.feet[0], Math.max(plant, passEnv, kickEnv)],
-      [rig.r, s.feet[1], act === 'kick' ? 0 : Math.max(plant, passEnv)],
-    ]
-    for (const [sd, foot, wFoot] of sides) {
-      if (wFoot < 0.002) continue
-      sd.thigh.getWorldPosition(_s1)
-      const pole = _s2.set(sd.sign * 0.3, 0, 2).applyQuaternion(charQ).add(_s1)
-      twoBone(sd.thigh, sd.calf, sd.foot, foot, pole, wFoot)
-    }
 
     /* ---- the ball: where it sits, and both hands on it ---- */
     const carried = ball.mode === 'carried'
@@ -1018,30 +974,10 @@ export default function Athlete() {
       }
     }
 
-    // the kick: arms out wide for balance, then through with the leg
-    if (kickEnv > 0.002) {
-      for (const sd of [rig.l, rig.r]) {
-        keyed(KICK_HANDS[sd === rig.l ? 'l' : 'r'], at, _h[3])
-        charPoint(_h[3].x, _h[3].y, _h[3].z, _h[3])
-        sd.upper.getWorldPosition(_h[4])
-        _h[4].add(_h[5].set(sd.sign * 0.3, -1, -0.8).applyQuaternion(charQ))
-        twoBone(sd.upper, sd.lower, sd.hand, _h[3], _h[4], kickEnv)
-      }
-    }
-    // after the pass leaves his hands they follow through, pointing at the receiver
-    const follow = passing && !carried ? smoothstep(0.55, 0.66, at) * (1 - smoothstep(0.86, 1, at)) : 0
-    if (follow > 0.002) {
-      for (const sd of [rig.l, rig.r]) {
-        charPoint(sd.sign * 0.16, 2.05, 0.95, _h[3])
-        sd.upper.getWorldPosition(_h[4])
-        _h[4].add(_h[5].set(sd.sign * 0.6, -1, -0.6).applyQuaternion(charQ))
-        twoBone(sd.upper, sd.lower, sd.hand, _h[3], _h[4], follow)
-      }
-    }
-
-    // the wave: upper arm out and a little up, forearm upright, swinging side to side from
-    // the elbow with the hand trailing a beat behind, palm to whoever he is waving at
-    const waveEnv = act === 'wave' ? env(0.16, 0.84) : 0
+    // the wave: the clip carries the body; on top, the upper arm goes out and a little up, the
+    // forearm stands upright and swings side to side from the elbow, the hand trailing a beat
+    // behind, palm to whoever he is waving at
+    const waveEnv = act === 'wave' ? smoothstep(0, 0.16, at) * (1 - smoothstep(0.84, 1, at)) : 0
     if (waveEnv > 0.002) {
       const sd = rig.r
       const out = _h[0].copy(X).applyQuaternion(charQ).multiplyScalar(sd.sign)
@@ -1058,7 +994,6 @@ export default function Athlete() {
       const lb = _B.distanceTo(_C)
       // elbow a touch above the shoulder and slightly forward, so the arm reads from the front
       const elbow = _h[3].copy(_A).addScaledVector(out, la * 0.9).addScaledVector(upW, la * 0.36).addScaledVector(fwdW, la * 0.22)
-      // the forearm leans out a little from upright and swings through it
       const lean = 0.12 + swing
       const forearm = _h[4].copy(upW).multiplyScalar(Math.cos(lean)).addScaledVector(out, Math.sin(lean)).addScaledVector(fwdW, 0.12).normalize()
       const wristAt = _h[5].copy(elbow).addScaledVector(forearm, lb)
@@ -1110,9 +1045,14 @@ export default function Athlete() {
       }
     }
 
-    // an open hand for the wave: fingers and thumb all the way out, with a trace of natural curl
+    // the clips hold tight fists; with nothing in his hands they hang loose in a soft curl,
+    // and for the wave the hand opens all the way, thumb included
     const open = act === 'wave' ? smoothstep(0.04, 0.2, at) * (1 - smoothstep(0.8, 0.96, at)) : 0
-    if (open > 0) for (const f of rig.r.digits) f.b.quaternion.slerp(f.rest, 0.9 * open)
+    const relax = 1 - Math.max(s.carry, act === 'pickup' ? 1 : 0)
+    for (const sd of [rig.l, rig.r]) {
+      if (relax > 0.01) for (const f of sd.digits) f.b.quaternion.slerp(f.relaxed, relax)
+      if (sd === rig.r && open > 0) for (const f of sd.digits) f.b.quaternion.slerp(f.rest, 0.9 * open)
+    }
 
     if (shadow.current) shadow.current.position.set(player.pos.x, 0.025, player.pos.z)
     s.prev.copy(player.pos)
